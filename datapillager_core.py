@@ -144,6 +144,13 @@ class DataPillagerRunner:
             return urllib.parse.urlunsplit(["https", parsed.netloc, "", "", ""])
         return urllib.parse.urlunsplit([parsed.scheme, parsed.netloc, "", "", ""])
 
+    @staticmethod
+    def _request_error_message(error):
+        # Requests exception text can include the full URL and its token.
+        if error.response is not None:
+            return f"HTTP {error.response.status_code} ({type(error).__name__})"
+        return type(error).__name__
+
     def get_token(self, referer, adapter_name, client_type="requestip", expiration=240):
         query_dict = {
             "username": self.username,
@@ -168,8 +175,13 @@ class DataPillagerRunner:
         if not token_url:
             raise DataPillagerError("Unable to locate token endpoint for the provided service")
 
-        response = self.session.post(token_url, data=query_dict)
-        token_json = response.json()
+        try:
+            response = self.session.post(token_url, data=query_dict)
+            token_json = response.json()
+        except requests.RequestException as ex:
+            raise DataPillagerError(
+                f"Token request failed: {self._request_error_message(ex)}"
+            ) from None
 
         if "token" in token_json:
             return token_json["token"]
@@ -183,7 +195,7 @@ class DataPillagerRunner:
             resp_json = response.json()
             return resp_json
         except requests.RequestException as ex:
-            return {"error": str(ex)}
+            return {"error": self._request_error_message(ex)}
 
     def get_all_the_layers(self, service_endpoint, token):
         params = {"f": "json"}
@@ -432,6 +444,11 @@ class DataPillagerRunner:
                     arcpy.management.Delete(temp_match_table)
                 except Exception as ex:
                     self._emit(f"Warning: Could not delete temporary match table: {ex}", severity=1)
+        except requests.RequestException as ex:
+            self._emit(
+                f"Warning: Could not download/add attachments: {self._request_error_message(ex)}",
+                severity=1,
+            )
         except Exception as ex:
             self._emit(f"Warning: Could not download/add attachments: {ex}", severity=1)
 
